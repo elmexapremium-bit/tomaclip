@@ -1,0 +1,196 @@
+package com.tomaclip.app
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.tomaclip.app.data.AppSettings
+import com.tomaclip.app.data.SettingsRepo
+import com.tomaclip.app.data.ThemeMode
+import com.tomaclip.app.download.DownloadItem
+import com.tomaclip.app.download.DownloadStore
+import com.tomaclip.app.download.Downloads
+import com.tomaclip.app.download.MediaInfo
+import com.tomaclip.app.download.Ytdl
+import com.tomaclip.app.update.AppRelease
+import com.tomaclip.app.update.AppUpdater
+import com.tomaclip.app.update.UpdateCheck
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class Tab { HOME, DOWNLOADS, SETTINGS }
+
+sealed interface InfoState {
+    data object Idle : InfoState
+    data object Loading : InfoState
+    data class Ready(val info: MediaInfo) : InfoState
+    data class Failed(val message: String) : InfoState
+}
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val ctx get() = getApplication<Application>()
+    private val settingsRepo = SettingsRepo(app)
+
+    val settings: StateFlow<AppSettings?> =
+        settingsRepo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val downloads: StateFlow<List<DownloadItem>> = DownloadStore.items
+
+    var tab by mutableStateOf(Tab.HOME)
+    var url by mutableStateOf("")
+    var info by mutableStateOf<InfoState>(InfoState.Idle)
+        private set
+    var audioOnly by mutableStateOf(false)
+    var quality by mutableStateOf(0)
+    var message by mutableStateOf<String?>(null)
+
+    // Motor (yt-dlp)
+    var engineVersion by mutableStateOf<String?>(null)
+        private set
+    var engineUpdating by mutableStateOf(false)
+        private set
+
+    // Actualización de la app
+    var appRelease by mutableStateOf<AppRelease?>(null)
+        private set
+    var appChecking by mutableStateOf(false)
+        private set
+    var appDownloadProgress by mutableStateOf<Float?>(null)
+        private set
+
+    private var fetchJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            engineVersion = Ytdl.version(ctx)
+            val s = settingsRepo.current()
+            val now = System.currentTimeMillis()
+            if (s.autoUpdateApp && now - settingsRepo.lastAppCheck() > 6 * HOUR) {
+                checkAppUpdate(silent = true)
+            }
+            if (s.autoUpdateEngine && now - settingsRepo.lastEngineUpdate() > 24 * HOUR) {
+                updateEngine(silent = true)
+            }
+        }
+    }
+
+    fun onSharedText(text: String) {
+        val link = URL_REGEX.find(text)?.value ?: return
+        tab = Tab.HOME
+        url = link
+        fetch()
+    }
+
+    fun fetch() {
+        val link = URL_REGEX.find(url.trim())?.value
+        if (link == null) {
+            info = InfoState.Failed("Pega un enlace válido (que empiece por http).")
+            return
+        }
+        url = link
+        fetchJob?.cancel()
+        info = InfoState.Loading
+        fetchJob = viewModelScope.launch {
+            info = try {
+                val result = Ytdl.fetchInfo(ctx, link)
+                quality = if (result.heights.any { it > 1080 }) 1080 else 0
+                InfoState.Ready(result)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                InfoState.Failed(Ytdl.friendlyError(e))
+            }
+        }
+    }
+
+    fun clear() {
+        fetchJob?.cancel()
+        url = ""
+        info = InfoState.Idle
+    }
+
+    fun download() {
+        val current = (info as? InfoState.Ready)?.info ?: return
+        Downloads.enqueue(ctx, current, audioOnly, if (audioOnly) 0 else quality)
+        message = "Añadido a descargas"
+        clear()
+    }
+
+    fun retry(id: String) = Downloads.retry(ctx, id)
+    fun cancel(id: String) = Downloads.cancel(ctx, id)
+
+    fun setTheme(mode: ThemeMode) {
+        viewModelScope.launch { settingsRepo.setTheme(mode) }
+    }
+
+    fun setAutoEngine(on: Boolean) {
+        viewModelScope.launch { settingsRepo.setAutoUpdateEngine(on) }
+    }
+
+    fun setAutoApp(on: Boolean) {
+        viewModelScope.launch { settingsRepo.setAutoUpdateApp(on) }
+    }
+
+    fun updateEngine(silent: Boolean = false) {
+        if (engineUpdating) return
+        engineUpdating = true
+        viewModelScope.launch {
+            try {
+                val updated = Ytdl.update(ctx)
+                settingsRepo.markEngineUpdated()
+                engineVersion = Ytdl.version(ctx)
+                if (!silent) message = if (updated) "Motor actualizado" else "El motor ya está al día"
+            } catch (e: Exception) {
+                if (!silent) message = "No se pudo actualizar el motor"
+            } finally {
+                engineUpdating = false
+            }
+        }
+    }
+
+    fun checkAppUpdate(silent: Boolean = false) {
+        if (appChecking) return
+        appChecking = true
+        viewModelScope.launch {
+            when (val r = AppUpdater.check()) {
+                is UpdateCheck.Available -> appRelease = r.release
+                UpdateCheck.UpToDate -> if (!silent) message = "TomaClip está al día"
+                is UpdateCheck.Error -> if (!silent) message = r.message
+            }
+            settingsRepo.markAppChecked()
+            appChecking = false
+        }
+    }
+
+    fun dismissAppUpdate() {
+        appRelease = null
+    }
+
+    fun installAppUpdate() {
+        val release = appRelease ?: return
+        if (appDownloadProgress != null) return
+        appDownloadProgress = 0f
+        viewModelScope.launch {
+            try {
+                val apk = AppUpdater.download(ctx, release) { p -> appDownloadProgress = p }
+                if (!AppUpdater.install(ctx, apk)) {
+                    message = "Permite instalar apps desde TomaClip y vuelve a pulsar Actualizar"
+                } else {
+                    appRelease = null
+                }
+            } catch (e: Exception) {
+                message = "No se pudo descargar la actualización"
+            } finally {
+                appDownloadProgress = null
+            }
+        }
+    }
+
+    companion object {
+        private const val HOUR = 60 * 60 * 1000L
+        val URL_REGEX = Regex("""https?://\S+""")
+    }
+}

@@ -1,0 +1,10 @@
+<resources>
+    <!-- Sin pantalla de carga: Android 12+ solo muestra el icono un instante sobre el fondo -->
+    <style name="Theme.TomaClip" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg_light</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/bg_light</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_splash</item>
+    </style>
+</resources>
