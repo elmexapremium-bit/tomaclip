@@ -45,11 +45,9 @@ fun SettingsScreen(vm: MainViewModel) {
     val settings = vm.settings.collectAsStateWithLifecycle().value ?: AppSettings()
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Ajustes", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 4.dp))
-
         Section("Apariencia") {
             val modes = listOf(
                 Triple(ThemeMode.SYSTEM, "Sistema", Icons.Rounded.PhoneAndroid),
@@ -113,7 +111,7 @@ fun SettingsScreen(vm: MainViewModel) {
 private fun Section(title: String, content: @Composable () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(18.dp)) {

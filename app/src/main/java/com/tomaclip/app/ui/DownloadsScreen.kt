@@ -88,17 +88,10 @@ fun DownloadsScreen(vm: MainViewModel, items: List<DownloadItem>) {
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        item {
-            Text(
-                "Descargas",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
-            )
-        }
         items(items, key = { it.id }) { item -> DownloadRow(vm, item) }
     }
 }
@@ -110,10 +103,10 @@ private fun DownloadRow(vm: MainViewModel, item: DownloadItem) {
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = item.status == Status.DONE) { open(context, item) },
+            .clickable(enabled = item.status == Status.DONE) { openDownload(context, item) },
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -178,7 +171,7 @@ private fun DownloadRow(vm: MainViewModel, item: DownloadItem) {
                         DropdownMenuItem(
                             text = { Text("Abrir") },
                             leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
-                            onClick = { menu = false; open(context, item) },
+                            onClick = { menu = false; openDownload(context, item) },
                         )
                         DropdownMenuItem(
                             text = { Text("Compartir") },
@@ -215,7 +208,7 @@ private fun StatusText(text: String, color: Color = MaterialTheme.colorScheme.on
     Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
-private fun open(context: Context, item: DownloadItem) {
+fun openDownload(context: Context, item: DownloadItem) {
     val uri = item.uri ?: return
     val intent = Intent(Intent.ACTION_VIEW)
         .setDataAndType(Uri.parse(uri), item.mime ?: "video/*")

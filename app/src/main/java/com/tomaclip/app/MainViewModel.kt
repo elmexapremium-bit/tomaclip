@@ -106,6 +106,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Pega lo que haya en el portapapeles y lo analiza. */
+    fun pasteAndFetch(clip: String?) {
+        val link = clip?.let { URL_REGEX.find(it)?.value }
+        if (link == null) {
+            message = "No hay ningún enlace copiado"
+            return
+        }
+        url = link
+        fetch()
+    }
+
+    fun cycleTheme() {
+        val next = when (settings.value?.theme ?: ThemeMode.SYSTEM) {
+            ThemeMode.SYSTEM -> ThemeMode.DARK
+            ThemeMode.DARK -> ThemeMode.LIGHT
+            ThemeMode.LIGHT -> ThemeMode.SYSTEM
+        }
+        setTheme(next)
+        message = when (next) {
+            ThemeMode.SYSTEM -> "Tema del sistema"
+            ThemeMode.DARK -> "Tema oscuro"
+            ThemeMode.LIGHT -> "Tema claro"
+        }
+    }
+
     fun clear() {
         fetchJob?.cancel()
         url = ""

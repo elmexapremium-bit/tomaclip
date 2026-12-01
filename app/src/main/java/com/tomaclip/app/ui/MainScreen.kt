@@ -2,34 +2,31 @@ package com.tomaclip.app.ui
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,33 +36,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tomaclip.app.InfoState
 import com.tomaclip.app.MainViewModel
 import com.tomaclip.app.Tab
-
-private data class TabSpec(val tab: Tab, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
-
-private val tabs = listOf(
-    TabSpec(Tab.HOME, "Inicio", Icons.Outlined.Home, Icons.Rounded.Home),
-    TabSpec(Tab.DOWNLOADS, "Descargas", Icons.Outlined.Download, Icons.Rounded.Download),
-    TabSpec(Tab.SETTINGS, "Ajustes", Icons.Outlined.Settings, Icons.Rounded.Settings),
-)
 
 @Composable
 fun MainScreen(vm: MainViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val downloads by vm.downloads.collectAsStateWithLifecycle()
-    val active = downloads.count { it.isActive }
 
     LaunchedEffect(vm.message) {
         vm.message?.let {
+            snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(it)
             vm.message = null
         }
     }
+
+    BackHandler(enabled = vm.tab != Tab.HOME) { vm.tab = Tab.HOME }
+    BackHandler(enabled = vm.tab == Tab.HOME && vm.info !is InfoState.Idle) { vm.clear() }
 
     // Permisos que se piden la primera vez que se descarga algo.
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -81,36 +74,24 @@ fun MainScreen(vm: MainViewModel) {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                tabs.forEach { spec ->
-                    val selected = vm.tab == spec.tab
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { vm.tab = spec.tab },
-                        label = { Text(spec.label) },
-                        icon = {
-                            BadgedBox(badge = {
-                                if (spec.tab == Tab.DOWNLOADS && active > 0) Badge { Text("$active") }
-                            }) {
-                                Icon(if (selected) spec.selectedIcon else spec.icon, contentDescription = spec.label)
-                            }
-                        },
-                    )
-                }
-            }
-        },
+        containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             AnimatedContent(
                 targetState = vm.tab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "tab",
+                transitionSpec = {
+                    if (targetState == Tab.HOME) {
+                        (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 3 } + fadeOut())
+                    } else {
+                        (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
+                    }
+                },
+                label = "pantalla",
             ) { tab ->
                 when (tab) {
-                    Tab.HOME -> HomeScreen(vm, onDownload = startDownload)
-                    Tab.DOWNLOADS -> DownloadsScreen(vm, downloads)
-                    Tab.SETTINGS -> SettingsScreen(vm)
+                    Tab.HOME -> HomeScreen(vm, downloads, onDownload = startDownload)
+                    Tab.DOWNLOADS -> Page("Descargas", onBack = { vm.tab = Tab.HOME }) { DownloadsScreen(vm, downloads) }
+                    Tab.SETTINGS -> Page("Ajustes", onBack = { vm.tab = Tab.HOME }) { SettingsScreen(vm) }
                 }
             }
         }
@@ -142,5 +123,23 @@ fun MainScreen(vm: MainViewModel) {
                 if (progress == null) TextButton(onClick = vm::dismissAppUpdate) { Text("Más tarde") }
             },
         )
+    }
+}
+
+/** Página secundaria con botón de volver y título grande. */
+@Composable
+private fun Page(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilledTonalIconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+            }
+            Spacer(Modifier.width(14.dp))
+            Text(title, style = MaterialTheme.typography.headlineMedium)
+        }
+        Box(Modifier.weight(1f)) { content() }
     }
 }
