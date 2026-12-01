@@ -30,7 +30,7 @@ object Ytdl {
     @Synchronized
     fun init(context: Context) {
         val current = initJob
-        if (current != null && !(current.isCompleted && current.getCompletionExceptionOrNull() != null)) return
+        if (current != null && !current.isCancelled) return  // si falló, se reintenta
         val app = context.applicationContext
         initJob = scope.async {
             YoutubeDL.getInstance().init(app)
