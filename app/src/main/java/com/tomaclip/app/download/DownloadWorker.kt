@@ -153,7 +153,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         addOption("--no-playlist")
         addOption("--no-mtime")
         addOption("--no-part")
-        addOption("-o", File(dir, "%(title).100B.%(ext)s").absolutePath)
+        // Enlaces directos a un archivo (p. ej. Threads): se usa el título de la publicación como nombre.
+        val direct = Regex("""\.(mp4|m4a|mp3|webm)(\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(item.url)
+        val name = if (direct) safeName(item.title) else "%(title).100B"
+        addOption("-o", File(dir, "$name.%(ext)s").absolutePath)
         if (item.audioOnly) {
             addOption("-f", "ba/b")
             addOption("-x")
@@ -167,6 +170,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             addOption("--merge-output-format", "mp4")
         }
     }
+
+    private fun safeName(title: String): String =
+        title.replace(Regex("[\\\\/:*?\"<>|%\\n\\r]"), " ").replace(Regex("\\s+"), " ").trim().take(80)
+            .ifBlank { "TomaClip" }
 
     private fun foregroundInfo(n: Notification): ForegroundInfo =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

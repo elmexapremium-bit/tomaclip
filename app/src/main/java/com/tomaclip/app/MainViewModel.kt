@@ -13,6 +13,7 @@ import com.tomaclip.app.download.DownloadItem
 import com.tomaclip.app.download.DownloadStore
 import com.tomaclip.app.download.Downloads
 import com.tomaclip.app.download.MediaInfo
+import com.tomaclip.app.download.ThreadsExtractor
 import com.tomaclip.app.download.Ytdl
 import com.tomaclip.app.update.AppRelease
 import com.tomaclip.app.update.AppUpdater
@@ -96,7 +97,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         info = InfoState.Loading
         fetchJob = viewModelScope.launch {
             info = try {
-                val result = Ytdl.fetchInfo(ctx, link)
+                val result = if (ThreadsExtractor.handles(link)) {
+                    ThreadsExtractor.extract(ctx, link)
+                } else {
+                    Ytdl.fetchInfo(ctx, link)
+                }
                 quality = if (result.heights.any { it > 1080 }) 1080 else 0
                 InfoState.Ready(result)
             } catch (e: Exception) {
