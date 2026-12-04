@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Icono temático (Android 13+): play con la flecha recortada -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M37,33 L37,75 Q37,80 41.5,77.5 L80,56.5 Q84,54 80,51.5 L41.5,30.5 Q37,28 37,33 Z M49.3,40 L54.7,40 L54.7,53 L60,53 L52,62.5 L44,53 L49.3,53 Z" />
+</vector>

@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -39,60 +42,155 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.tomaclip.app.MainViewModel
 import com.tomaclip.app.download.DownloadItem
-import com.tomaclip.app.download.DownloadStore
-import com.tomaclip.app.download.MediaSaver
 import com.tomaclip.app.download.Status
+
+private val filters = listOf("Todo", "Vídeos", "Audio")
 
 @Composable
 fun DownloadsScreen(vm: MainViewModel, items: List<DownloadItem>) {
-    if (items.isEmpty()) {
-        Column(
-            Modifier.fillMaxSize().padding(32.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                Modifier.size(72.dp).clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(34.dp))
-            }
-            Spacer(Modifier.height(16.dp))
-            Text("Aún no hay descargas", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Lo que descargues aparecerá aquí.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        return
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    val shown = when (filter) {
+        1 -> items.filter { !it.audioOnly }
+        2 -> items.filter { it.audioOnly }
+        else -> items
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize(),
+    Column(Modifier.fillMaxSize()) {
+        if (items.isNotEmpty()) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                filters.forEachIndexed { i, label ->
+                    Pill(label, selected = filter == i) { filter = i }
+                }
+            }
+        }
+
+        if (shown.isEmpty()) {
+            EmptyState(if (items.isEmpty()) "Aún no hay descargas" else "Nada por aquí")
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(shown, key = { it.id }) { item ->
+                    SwipeRow(vm, item, Modifier.animateItem())
+                }
+                item(key = "pista") {
+                    Text(
+                        "Desliza a la izquierda para borrar",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+    )
+}
+
+@Composable
+private fun EmptyState(title: String) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        items(items, key = { it.id }) { item -> DownloadRow(vm, item) }
+        Box(
+            Modifier.size(84.dp).clip(RoundedCornerShape(30.dp)).background(BrandGradient),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Lo que descargues aparecerá aquí.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SwipeRow(vm: MainViewModel, item: DownloadItem, modifier: Modifier = Modifier) {
+    val haptics = LocalHapticFeedback.current
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                vm.removeWithUndo(item)
+                true
+            } else {
+                false
+            }
+        },
+    )
+    SwipeToDismissBox(
+        state = state,
+        enableDismissFromStartToEnd = false,
+        modifier = modifier,
+        backgroundContent = {
+            val active = state.targetValue == SwipeToDismissBoxValue.EndToStart
+            val iconScale by animateFloatAsState(if (active) 1.25f else 0.9f, label = "papelera")
+            Box(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Icon(
+                    Icons.Rounded.Delete, contentDescription = "Borrar",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.scale(iconScale),
+                )
+            }
+        },
+    ) {
+        DownloadRow(vm, item)
     }
 }
 
@@ -110,7 +208,7 @@ private fun DownloadRow(vm: MainViewModel, item: DownloadItem) {
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.width(104.dp).height(60.dp).clip(RoundedCornerShape(12.dp))
+                Modifier.width(104.dp).height(60.dp).clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) {
@@ -159,47 +257,48 @@ private fun DownloadRow(vm: MainViewModel, item: DownloadItem) {
             }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "Opciones") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (item.isActive) {
-                        DropdownMenuItem(
-                            text = { Text("Cancelar") },
-                            leadingIcon = { Icon(Icons.Rounded.Close, null) },
-                            onClick = { menu = false; vm.cancel(item.id) },
-                        )
-                    }
-                    if (item.status == Status.DONE) {
-                        DropdownMenuItem(
-                            text = { Text("Abrir") },
-                            leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
-                            onClick = { menu = false; openDownload(context, item) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Compartir") },
-                            leadingIcon = { Icon(Icons.Rounded.Share, null) },
-                            onClick = { menu = false; share(context, item) },
-                        )
-                    }
-                    if (item.status == Status.FAILED || item.status == Status.CANCELLED) {
-                        DropdownMenuItem(
-                            text = { Text("Reintentar") },
-                            leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
-                            onClick = { menu = false; vm.retry(item.id) },
-                        )
-                    }
-                    if (!item.isActive) {
-                        DropdownMenuItem(
-                            text = { Text(if (item.status == Status.DONE) "Borrar archivo" else "Quitar de la lista") },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
-                            onClick = {
-                                menu = false
-                                item.uri?.let { MediaSaver.delete(context, Uri.parse(it)) }
-                                DownloadStore.remove(item.id)
-                            },
-                        )
-                    }
-                }
+                DownloadMenu(vm, item, expanded = menu, onDismiss = { menu = false })
             }
         }
+    }
+}
+
+/** Menú de acciones de una descarga (se usa en la lista y en Recientes). */
+@Composable
+fun DownloadMenu(vm: MainViewModel, item: DownloadItem, expanded: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (item.isActive) {
+            DropdownMenuItem(
+                text = { Text("Cancelar") },
+                leadingIcon = { Icon(Icons.Rounded.Close, null) },
+                onClick = { onDismiss(); vm.cancel(item.id) },
+            )
+        }
+        if (item.status == Status.DONE) {
+            DropdownMenuItem(
+                text = { Text("Abrir") },
+                leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
+                onClick = { onDismiss(); openDownload(context, item) },
+            )
+            DropdownMenuItem(
+                text = { Text("Compartir") },
+                leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                onClick = { onDismiss(); shareDownload(context, item) },
+            )
+        }
+        if (item.status == Status.FAILED || item.status == Status.CANCELLED) {
+            DropdownMenuItem(
+                text = { Text("Reintentar") },
+                leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                onClick = { onDismiss(); vm.retry(item.id) },
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(if (item.status == Status.DONE) "Borrar archivo" else "Quitar de la lista") },
+            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+            onClick = { onDismiss(); vm.removeWithUndo(item) },
+        )
     }
 }
 
@@ -222,7 +321,7 @@ fun openDownload(context: Context, item: DownloadItem) {
     }
 }
 
-private fun share(context: Context, item: DownloadItem) {
+fun shareDownload(context: Context, item: DownloadItem) {
     val uri = item.uri ?: return
     val intent = Intent(Intent.ACTION_SEND)
         .setType(item.mime ?: "video/*")

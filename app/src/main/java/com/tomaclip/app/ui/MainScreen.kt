@@ -29,7 +29,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +56,21 @@ fun MainScreen(vm: MainViewModel) {
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(it)
             vm.message = null
+        }
+    }
+
+    LaunchedEffect(vm.snack) {
+        val s = vm.snack ?: return@LaunchedEffect
+        var handled = false
+        try {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(s.text, actionLabel = s.action, duration = SnackbarDuration.Short)
+            handled = true
+            if (result == SnackbarResult.ActionPerformed) s.onAction() else s.onDismiss()
+        } finally {
+            // Si otro aviso lo sustituye antes de tiempo, se da por confirmado.
+            if (!handled) s.onDismiss()
+            if (vm.snack === s) vm.snack = null
         }
     }
 

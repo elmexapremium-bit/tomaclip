@@ -87,6 +87,12 @@ object DownloadStore {
         save()
     }
 
+    /** Vuelve a poner un elemento quitado (deshacer), en su sitio por fecha. */
+    fun restore(item: DownloadItem) {
+        _items.update { list -> (list.filterNot { it.id == item.id } + item).sortedByDescending { it.createdAt } }
+        save()
+    }
+
     fun update(id: String, persist: Boolean = true, transform: (DownloadItem) -> DownloadItem) {
         _items.update { list -> list.map { if (it.id == id) transform(it) else it } }
         if (persist) save()

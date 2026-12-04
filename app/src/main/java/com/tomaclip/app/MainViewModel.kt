@@ -1,6 +1,9 @@
 package com.tomaclip.app
 
 import android.app.Application
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +16,8 @@ import com.tomaclip.app.download.DownloadItem
 import com.tomaclip.app.download.DownloadStore
 import com.tomaclip.app.download.Downloads
 import com.tomaclip.app.download.MediaInfo
+import com.tomaclip.app.download.MediaSaver
+import com.tomaclip.app.download.Status
 import com.tomaclip.app.download.ThreadsExtractor
 import com.tomaclip.app.download.Ytdl
 import com.tomaclip.app.update.AppRelease
@@ -25,6 +30,14 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class Tab { HOME, DOWNLOADS, SETTINGS }
+
+/** Aviso inferior con acción opcional (p. ej. "Deshacer"). */
+data class Snack(
+    val text: String,
+    val action: String? = null,
+    val onAction: () -> Unit = {},
+    val onDismiss: () -> Unit = {},
+)
 
 sealed interface InfoState {
     data object Idle : InfoState
@@ -48,6 +61,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var audioOnly by mutableStateOf(false)
     var quality by mutableStateOf(0)
     var message by mutableStateOf<String?>(null)
+    var snack by mutableStateOf<Snack?>(null)
+
+    /** Enlace detectado en el portapapeles, ofrecido en un aviso. */
+    var clipLink by mutableStateOf<String?>(null)
+        private set
+    private var lastClipStamp = -1L
 
     // Motor (yt-dlp)
     var engineVersion by mutableStateOf<String?>(null)
@@ -118,8 +137,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message = "No hay ningún enlace copiado"
             return
         }
+        clipLink = null
         url = link
         fetch()
+    }
+
+    /** Mira si hay un enlace nuevo copiado (solo lee el contenido si ha cambiado). */
+    fun checkClipboard() {
+        if (info !is InfoState.Idle) return
+        val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return
+        val desc = runCatching { cm.primaryClipDescription }.getOrNull() ?: return
+        val stamp = desc.timestamp
+        if (stamp == lastClipStamp) return
+        lastClipStamp = stamp
+        if (!desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) &&
+            !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+        ) return
+        val text = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull() ?: return
+        val link = URL_REGEX.find(text)?.value ?: return
+        if (link == url) return
+        clipLink = link
+    }
+
+    fun dismissClip() {
+        clipLink = null
+    }
+
+    fun analyzeClip() {
+        val link = clipLink ?: return
+        pasteAndFetch(link)
+    }
+
+    /** Borra (o quita) una descarga con opción de deshacer durante unos segundos. */
+    fun removeWithUndo(item: DownloadItem) {
+        if (item.isActive) Downloads.cancel(ctx, item.id)
+        DownloadStore.remove(item.id)
+        val restored = if (item.isActive) item.copy(status = Status.CANCELLED) else item
+        snack = Snack(
+            text = if (item.status == Status.DONE) "Archivo borrado" else "Quitado de la lista",
+            action = "Deshacer",
+            onAction = { DownloadStore.restore(restored) },
+            onDismiss = { item.uri?.let { MediaSaver.delete(ctx, Uri.parse(it)) } },
+        )
+    }
+
+    fun toggleTheme(currentlyDark: Boolean) {
+        setTheme(if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK)
     }
 
     fun cycleTheme() {
