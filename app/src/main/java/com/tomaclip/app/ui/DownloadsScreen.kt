@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -70,14 +71,15 @@ import com.tomaclip.app.MainViewModel
 import com.tomaclip.app.download.DownloadItem
 import com.tomaclip.app.download.Status
 
-private val filters = listOf("Todo", "Vídeos", "Audio")
+private val filters = listOf("Todo", "Vídeos", "Audio", "Fotos")
 
 @Composable
 fun DownloadsScreen(vm: MainViewModel, items: List<DownloadItem>) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val shown = when (filter) {
-        1 -> items.filter { !it.audioOnly }
+        1 -> items.filter { !it.audioOnly && !it.isPhoto }
         2 -> items.filter { it.audioOnly }
+        3 -> items.filter { it.isPhoto }
         else -> items
     }
 
@@ -221,7 +223,11 @@ private fun DownloadRow(vm: MainViewModel, item: DownloadItem) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (item.audioOnly) Icons.Rounded.MusicNote else Icons.Rounded.PlayArrow,
+                            when {
+                                item.isPhoto -> Icons.Rounded.Image
+                                item.audioOnly -> Icons.Rounded.MusicNote
+                                else -> Icons.Rounded.PlayArrow
+                            },
                             contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp),
                         )
                     }
@@ -250,7 +256,14 @@ private fun DownloadRow(vm: MainViewModel, item: DownloadItem) {
                             }
                         )
                     }
-                    Status.DONE -> StatusText(if (item.audioOnly) "Audio · Música/TomaClip" else "Vídeo · Películas/TomaClip")
+                    Status.DONE -> StatusText(
+                        when {
+                            item.isPhoto && item.images.size > 1 -> "${item.images.size} fotos · Imágenes/TomaClip"
+                            item.isPhoto -> "Foto · Imágenes/TomaClip"
+                            item.audioOnly -> "Audio · Música/TomaClip"
+                            else -> "Vídeo · Películas/TomaClip"
+                        }
+                    )
                     Status.FAILED -> StatusText(item.error ?: "Error", MaterialTheme.colorScheme.error)
                     Status.CANCELLED -> StatusText("Cancelada")
                 }

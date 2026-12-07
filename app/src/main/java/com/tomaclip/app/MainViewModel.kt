@@ -14,6 +14,7 @@ import com.tomaclip.app.data.SettingsRepo
 import com.tomaclip.app.data.ThemeMode
 import com.tomaclip.app.download.DownloadItem
 import com.tomaclip.app.download.DownloadStore
+import com.tomaclip.app.download.ImageExtractor
 import com.tomaclip.app.download.Downloads
 import com.tomaclip.app.download.MediaInfo
 import com.tomaclip.app.download.MediaSaver
@@ -116,10 +117,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         info = InfoState.Loading
         fetchJob = viewModelScope.launch {
             info = try {
-                val result = if (ThreadsExtractor.handles(link)) {
-                    ThreadsExtractor.extract(ctx, link)
-                } else {
-                    Ytdl.fetchInfo(ctx, link)
+                val result = when {
+                    ImageExtractor.isDirectImage(link) -> ImageExtractor.direct(link)
+                    ThreadsExtractor.handles(link) -> ThreadsExtractor.extract(ctx, link)
+                    else -> try {
+                        Ytdl.fetchInfo(ctx, link)
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        // yt-dlp no descarga fotos: plan B para publicaciones de solo imagen.
+                        ImageExtractor.extract(ctx, link) ?: throw e
+                    }
                 }
                 quality = if (result.heights.any { it > 1080 }) 1080 else 0
                 InfoState.Ready(result)
@@ -207,7 +214,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun download() {
         val current = (info as? InfoState.Ready)?.info ?: return
-        Downloads.enqueue(ctx, current, audioOnly, if (audioOnly) 0 else quality)
+        Downloads.enqueue(ctx, current, audioOnly && !current.isPhoto, if (audioOnly) 0 else quality)
         message = "Añadido a descargas"
         clear()
     }

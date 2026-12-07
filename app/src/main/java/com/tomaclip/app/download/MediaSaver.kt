@@ -25,6 +25,7 @@ object MediaSaver {
         "jpg", "jpeg" -> "image/jpeg"
         "png" -> "image/png"
         "webp" -> "image/webp"
+        "gif" -> "image/gif"
         else -> "application/octet-stream"
     }
 

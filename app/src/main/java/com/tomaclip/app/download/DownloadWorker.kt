@@ -29,7 +29,10 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 
 object Downloads {
@@ -55,6 +58,7 @@ object Downloads {
             thumbnail = info.thumbnail,
             audioOnly = audioOnly,
             quality = quality,
+            images = info.images,
         )
         DownloadStore.add(item)
         start(context, item.id)
@@ -100,6 +104,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         val tmp = File(ctx.cacheDir, "descargas/$id").apply { deleteRecursively(); mkdirs() }
         return try {
+            if (item.isPhoto) {
+                savePhotos(item, tmp)
+                return Result.success()
+            }
             Ytdl.ready(ctx)
             val request = buildRequest(item, tmp)
             var lastNotify = 0L
@@ -146,6 +154,59 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             Result.failure()
         } finally {
             tmp.deleteRecursively()
+        }
+    }
+
+    /** Descarga las fotos una a una y las guarda en Imágenes/TomaClip. */
+    private suspend fun savePhotos(item: DownloadItem, dir: File) {
+        val id = item.id
+        val total = item.images.size
+        val base = safeName(item.title)
+        var firstUri: String? = null
+        var firstMime: String? = null
+        item.images.forEachIndexed { index, url ->
+            val name = if (total > 1) "$base (${index + 1})" else base
+            val file = withContext(Dispatchers.IO) { downloadImage(url, dir, name) }
+            val uri = withContext(Dispatchers.IO) { MediaSaver.save(ctx, file, audioOnly = false) }
+            if (firstUri == null) {
+                firstUri = uri.toString()
+                firstMime = MediaSaver.mimeOf(file)
+            }
+            val p = (index + 1) * 100f / total
+            DownloadStore.update(id, persist = false) { it.copy(progress = p) }
+            notify(notifId, progressNotification(item.title, p, indeterminate = false))
+        }
+        val uri = firstUri ?: error("No se pudo guardar ninguna foto")
+        val mime = firstMime ?: "image/jpeg"
+        DownloadStore.update(id) {
+            it.copy(status = Status.DONE, progress = 100f, uri = uri, mime = mime, fileName = base)
+        }
+        notifyDone(item.title, uri, mime)
+    }
+
+    private fun downloadImage(url: String, dir: File, name: String): File {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", PageScanner.DESKTOP_UA)
+        }
+        try {
+            if (conn.responseCode !in 200..299) error("La imagen no está disponible (${conn.responseCode})")
+            val type = conn.contentType.orEmpty().lowercase()
+            val ext = when {
+                "png" in type -> "png"
+                "webp" in type -> "webp"
+                "gif" in type -> "gif"
+                "jpeg" in type || "jpg" in type -> "jpg"
+                else -> Regex("""\.(jpe?g|png|webp|gif)""", RegexOption.IGNORE_CASE)
+                    .find(android.net.Uri.parse(url).path.orEmpty())?.groupValues?.get(1)?.lowercase() ?: "jpg"
+            }
+            val file = File(dir, "$name.$ext")
+            conn.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
+            return file
+        } finally {
+            conn.disconnect()
         }
     }
 

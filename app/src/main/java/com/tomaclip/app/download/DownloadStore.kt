@@ -26,8 +26,10 @@ data class DownloadItem(
     val fileName: String? = null,
     val error: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    val images: List<String> = emptyList(),   // URLs de fotos (publicaciones sin vídeo)
 ) {
     val isActive get() = status == Status.QUEUED || status == Status.RUNNING
+    val isPhoto get() = images.isNotEmpty()
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("url", url); put("title", title)
@@ -37,6 +39,7 @@ data class DownloadItem(
         put("uri", uri ?: JSONObject.NULL); put("mime", mime ?: JSONObject.NULL)
         put("fileName", fileName ?: JSONObject.NULL)
         put("error", error ?: JSONObject.NULL); put("createdAt", createdAt)
+        put("images", JSONArray(images))
     }
 
     companion object {
@@ -57,6 +60,7 @@ data class DownloadItem(
             fileName = o.str("fileName"),
             error = o.str("error"),
             createdAt = o.optLong("createdAt"),
+            images = o.optJSONArray("images")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
         )
     }
 }

@@ -1,33 +1,20 @@
 package com.tomaclip.app.download
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * yt-dlp no es compatible con Threads. Se resuelve el enlace hasta la publicación,
  * se abre su versión "embed" (pública, sin iniciar sesión) en un navegador invisible
- * y se busca el vídeo en la página. Si no aparece, se prueba la página normal.
+ * y se busca el vídeo (o las fotos) en la página. Si no aparece, se prueba la página normal.
  */
 object ThreadsExtractor {
-
-    private const val DESKTOP_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
-            "Chrome/131.0.0.0 Safari/537.36"
 
     private val POST_RE = Regex("""/(@[\w.\-]+)/post/([\w\-]+)""")
 
@@ -36,14 +23,17 @@ object ThreadsExtractor {
         return host.endsWith("threads.net") || host.endsWith("threads.com")
     }
 
-    private const val SCRIPT = """
+    private val SCRIPT = """
 (function(){
-  var out = {videos: [], title: '', desc: '', thumb: '', href: location.href, doc: document.title};
+  ${PageScanner.JS_HELPERS}
+  var out = {videos: [], images: [], domImages: [], title: '', desc: '', thumb: '', doc: document.title,
+             hasVideoKey: false, hasVideoEl: false};
   try {
     document.querySelectorAll('video, video source').forEach(function(v){
       var s = v.currentSrc || v.src;
       if (s && s.indexOf('http') === 0) out.videos.push(s);
     });
+    out.hasVideoEl = !!document.querySelector('video');
     var html = document.documentElement.innerHTML;
     var dec = function(s){ try { return JSON.parse('"' + s + '"'); } catch (e) { return ''; } };
     var re = /"video_versions":\[\{[^\]]*?"url":"(.*?)"/g, m;
@@ -52,15 +42,23 @@ object ThreadsExtractor {
     while ((m = re2.exec(html)) !== null) out.videos.push(dec(m[1]));
     var re3 = /(https:\/\/[^"'\s<>]+?\.mp4[^"'\s<>]*)/g;
     while ((m = re3.exec(html)) !== null) out.videos.push(m[1].replace(/&amp;/g, '&'));
-    var meta = function(p){ var e = document.querySelector('meta[property="' + p + '"]'); return e ? e.content : ''; };
-    out.title = meta('og:title');
-    out.desc = meta('og:description');
-    out.thumb = meta('og:image');
+    out.hasVideoKey = /video_versions\\*"\s*:\s*\[\s*\{/.test(html);
+
+    out.images = tcAll(/image_versions2\\*"\s*:\s*\{\s*\\*"candidates\\*"\s*:\s*\[\s*\{[^\]]*?\\*"url\\*"\s*:\s*\\*"(.*?)\\*"/g, html);
+    document.querySelectorAll('img').forEach(function(i){
+      var s = i.currentSrc || i.src;
+      if (s && s.indexOf('http') === 0 && i.naturalWidth >= 480 && i.naturalHeight >= 240) out.domImages.push(s);
+    });
+    out.title = tcMeta('og:title');
+    out.desc = tcMeta('og:description');
+    out.thumb = tcMeta('og:image');
   } catch (e) {}
   out.videos = out.videos.filter(function(v){ return v && v.indexOf('http') === 0; });
   return JSON.stringify(out);
 })()
 """
+
+    private fun noVideoHere(j: JSONObject) = !j.optBoolean("hasVideoKey") && !j.optBoolean("hasVideoEl")
 
     suspend fun extract(context: Context, url: String): MediaInfo {
         val post = withContext(Dispatchers.IO) { resolvePost(url) }
@@ -73,27 +71,45 @@ object ThreadsExtractor {
         }.distinct()
 
         var meta: JSONObject? = null
-        var found: JSONObject? = null
+        var video: JSONObject? = null
+        var photos: List<String>? = null
         for (candidate in candidates) {
-            val json = withContext(Dispatchers.Main) { loadAndScan(context.applicationContext, candidate) }
+            val json = PageScanner.scan(context, candidate, SCRIPT) { j, attempt ->
+                j.strings("videos").isNotEmpty() ||
+                    (attempt >= 3 && noVideoHere(j) &&
+                        (j.strings("images").isNotEmpty() || j.strings("domImages").isNotEmpty()))
+            }
             if (meta == null || json.optString("desc").isNotBlank()) meta = json
-            if ((json.optJSONArray("videos")?.length() ?: 0) > 0) {
-                found = json
+            if (json.strings("videos").isNotEmpty()) {
+                video = json
                 break
+            }
+            if (noVideoHere(json)) {
+                // En el embed solo está esta publicación; en la página completa también hay respuestas.
+                val imgs = if (candidate.endsWith("/embed")) {
+                    json.strings("images") + json.strings("domImages")
+                } else {
+                    json.strings("images").take(1)
+                }
+                if (imgs.isNotEmpty()) {
+                    photos = ImageExtractor.dedupe(imgs)
+                    break
+                }
             }
         }
 
-        val json = found ?: throw IllegalStateException(
-            buildString {
-                append("No he encontrado ningún vídeo en esta publicación de Threads.")
-                val doc = meta?.optString("doc").orEmpty()
-                if (doc.isNotBlank()) append("\n(La página mostró: ${doc.take(60)})")
-            }
-        )
-        val video = json.getJSONArray("videos").getString(0)
+        if (video == null && photos == null) {
+            throw IllegalStateException(
+                buildString {
+                    append("No he encontrado vídeo ni fotos en esta publicación de Threads.")
+                    val doc = meta?.optString("doc").orEmpty()
+                    if (doc.isNotBlank()) append("\n(La página mostró: ${doc.take(60)})")
+                }
+            )
+        }
 
         // Los metadatos pueden venir mejor en la página normal que en el embed
-        val info = if (json.optString("desc").isBlank() && meta != null) meta else json
+        val info = meta ?: JSONObject()
         val ogTitle = info.optString("title")
         val user = post?.first?.removePrefix("@")
             ?: Regex("""\(@([^)]+)\)""").find(ogTitle)?.groupValues?.get(1)
@@ -101,18 +117,19 @@ object ThreadsExtractor {
         val title = when {
             desc.isNotBlank() -> desc.take(90)
             user != null -> "Threads de @$user"
-            else -> "Vídeo de Threads"
+            else -> "Publicación de Threads"
         }
+        val thumb = info.optString("thumb").takeIf { it.startsWith("http") }
 
         return MediaInfo(
-            url = video,
+            url = video?.strings("videos")?.first() ?: url,
             title = title,
-            thumbnail = info.optString("thumb").takeIf { it.startsWith("http") }
-                ?: json.optString("thumb").takeIf { it.startsWith("http") },
+            thumbnail = if (photos != null) photos.first() else thumb,
             uploader = user?.let { "@$it" },
             site = "Threads",
             durationSec = 0,
             heights = emptyList(),
+            images = photos.orEmpty(),
         )
     }
 
@@ -126,7 +143,7 @@ object ThreadsExtractor {
                     instanceFollowRedirects = false
                     connectTimeout = 10_000
                     readTimeout = 10_000
-                    setRequestProperty("User-Agent", DESKTOP_UA)
+                    setRequestProperty("User-Agent", PageScanner.DESKTOP_UA)
                     setRequestProperty("Accept-Language", "es-ES,es;q=0.9")
                 }
             }.getOrNull() ?: return null
@@ -137,7 +154,6 @@ object ThreadsExtractor {
                     current = URL(URL(current), location).toString()
                     findPost(current)?.let { return it }
                 } else {
-                    // Sin redirección: buscar la publicación dentro de la página
                     val body = runCatching {
                         conn.inputStream.bufferedReader().use { r -> r.readText().take(400_000) }
                     }.getOrDefault("")
@@ -155,60 +171,4 @@ object ThreadsExtractor {
         val m = POST_RE.find(text) ?: POST_RE.find(decoded) ?: return null
         return m.groupValues[1] to m.groupValues[2]
     }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun loadAndScan(context: Context, url: String): JSONObject =
-        suspendCancellableCoroutine { cont ->
-            val handler = Handler(Looper.getMainLooper())
-            val web = WebView(context)
-            var attempts = 0
-            var scanning = false
-            var finished = false
-
-            fun parse(raw: String?): JSONObject? =
-                runCatching { JSONObject(JSONTokener(raw).nextValue() as String) }.getOrNull()
-
-            fun finish(result: Result<JSONObject>) {
-                if (finished) return
-                finished = true
-                handler.removeCallbacksAndMessages(null)
-                web.stopLoading()
-                web.destroy()
-                if (cont.isActive) result.fold({ cont.resume(it) }, { cont.resumeWithException(it) })
-            }
-
-            fun scan() {
-                if (finished) return
-                web.evaluateJavascript(SCRIPT) { raw ->
-                    val obj = parse(raw)
-                    attempts++
-                    when {
-                        (obj?.optJSONArray("videos")?.length() ?: 0) > 0 -> finish(Result.success(obj!!))
-                        attempts >= 12 -> finish(Result.success(obj ?: JSONObject()))
-                        else -> handler.postDelayed({ scan() }, 700)
-                    }
-                }
-            }
-
-            web.settings.javaScriptEnabled = true
-            web.settings.domStorageEnabled = true
-            web.settings.userAgentString = DESKTOP_UA
-            web.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                    if (!scanning) {
-                        scanning = true
-                        handler.postDelayed({ scan() }, 500)
-                    }
-                }
-            }
-            // Límite total por si la página nunca termina de cargar
-            handler.postDelayed({
-                if (!finished) web.evaluateJavascript(SCRIPT) { raw ->
-                    finish(Result.success(parse(raw) ?: JSONObject()))
-                }
-            }, 15_000)
-
-            cont.invokeOnCancellation { handler.post { finish(Result.failure(it ?: Exception("cancelado"))) } }
-            web.loadUrl(url)
-        }
 }

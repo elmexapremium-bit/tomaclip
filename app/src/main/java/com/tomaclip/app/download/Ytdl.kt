@@ -20,7 +20,10 @@ data class MediaInfo(
     val site: String?,
     val durationSec: Int,
     val heights: List<Int>,   // resoluciones de vídeo disponibles, de mayor a menor
-)
+    val images: List<String> = emptyList(),   // publicaciones de solo foto
+) {
+    val isPhoto get() = images.isNotEmpty()
+}
 
 /** Envoltorio sencillo alrededor de yt-dlp. */
 object Ytdl {

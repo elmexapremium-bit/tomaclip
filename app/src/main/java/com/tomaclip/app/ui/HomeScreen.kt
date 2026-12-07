@@ -50,6 +50,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
@@ -400,7 +402,7 @@ private fun HeroIdle(vm: MainViewModel) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Toca la tarjeta y lo cojo del portapapeles.",
+            "Vídeo, audio o fotos. Toca y lo cojo del portapapeles.",
             color = Color.White.copy(alpha = 0.85f),
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -508,6 +510,18 @@ private fun HeroReady(info: MediaInfo, onClose: () -> Unit) {
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
+            if (info.images.size > 1) {
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.2f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Collections, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("${info.images.size}", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
+            }
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)).clickable(onClick = onClose),
@@ -532,6 +546,16 @@ private fun HeroReady(info: MediaInfo, onClose: () -> Unit) {
 
 @Composable
 private fun Options(vm: MainViewModel, info: MediaInfo) {
+    if (info.isPhoto) {
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
+            val n = info.images.size
+            FormatTile(
+                if (n == 1) "Foto" else "$n fotos", "Se guardan en Imágenes/TomaClip",
+                Icons.Rounded.Image, true, Modifier.fillMaxWidth(),
+            ) {}
+        }
+        return
+    }
     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FormatTile("Vídeo", "MP4", Icons.Rounded.Movie, !vm.audioOnly, Modifier.weight(1f)) { vm.audioOnly = false }
@@ -660,7 +684,14 @@ private fun RecentCard(vm: MainViewModel, item: DownloadItem, modifier: Modifier
                             )
                         }
                     }
-                    Status.DONE -> Badge(if (item.audioOnly) Icons.Rounded.MusicNote else Icons.Rounded.PlayArrow, Color.Black.copy(alpha = 0.55f))
+                    Status.DONE -> Badge(
+                        when {
+                            item.isPhoto -> Icons.Rounded.Image
+                            item.audioOnly -> Icons.Rounded.MusicNote
+                            else -> Icons.Rounded.PlayArrow
+                        },
+                        Color.Black.copy(alpha = 0.55f),
+                    )
                     Status.FAILED, Status.CANCELLED -> Badge(Icons.Rounded.PriorityHigh, MaterialTheme.colorScheme.error)
                 }
             }
