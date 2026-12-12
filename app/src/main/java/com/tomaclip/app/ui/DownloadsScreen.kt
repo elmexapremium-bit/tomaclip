@@ -335,10 +335,16 @@ fun openDownload(context: Context, item: DownloadItem) {
 }
 
 fun shareDownload(context: Context, item: DownloadItem) {
-    val uri = item.uri ?: return
-    val intent = Intent(Intent.ACTION_SEND)
-        .setType(item.mime ?: "video/*")
-        .putExtra(Intent.EXTRA_STREAM, Uri.parse(uri))
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val uris = item.allUris.map { Uri.parse(it) }
+    if (uris.isEmpty()) return
+    val intent = if (uris.size > 1) {
+        Intent(Intent.ACTION_SEND_MULTIPLE)
+            .setType(item.mime ?: "image/*")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+    } else {
+        Intent(Intent.ACTION_SEND)
+            .setType(item.mime ?: "video/*")
+            .putExtra(Intent.EXTRA_STREAM, uris.first())
+    }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(Intent.createChooser(intent, "Compartir"))
 }

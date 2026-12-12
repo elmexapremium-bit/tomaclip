@@ -9,6 +9,10 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -24,6 +28,9 @@ data class MediaInfo(
 ) {
     val isPhoto get() = images.isNotEmpty()
 }
+
+/** Error definitivo: no tiene sentido probar el plan B de imágenes. */
+class FinalError(message: String) : Exception(message)
 
 /** Envoltorio sencillo alrededor de yt-dlp. */
 object Ytdl {
@@ -52,9 +59,25 @@ object Ytdl {
             addOption("--dump-single-json")
             addOption("--no-playlist")
             addOption("--skip-download")
+            addOption("--flat-playlist")
+            addOption("--socket-timeout", "20")
         }
-        val response = YoutubeDL.getInstance().execute(request)
+        // Si el usuario cierra la tarjeta, se para el análisis en vez de dejarlo corriendo.
+        val processId = "info-" + System.nanoTime()
+        val response = coroutineScope {
+            val killer = launch {
+                try { awaitCancellation() } finally { YoutubeDL.getInstance().destroyProcessById(processId) }
+            }
+            try {
+                runInterruptible { YoutubeDL.getInstance().execute(request, processId = processId) }
+            } finally {
+                killer.cancel()
+            }
+        }
         val json = JSONObject(response.out.trim().lines().last { it.startsWith("{") })
+        if (json.optString("_type") == "playlist") {
+            throw FinalError("Es una lista de reproducción. De momento comparte o pega un vídeo suelto.")
+        }
 
         val heights = mutableSetOf<Int>()
         json.optJSONArray("formats")?.let { formats ->
@@ -96,6 +119,13 @@ object Ytdl {
         }.getOrNull()
     }
 
+    fun isNetworkError(t: Throwable): Boolean {
+        val msg = t.message.orEmpty()
+        return t is java.net.UnknownHostException || t is java.net.SocketTimeoutException ||
+            msg.contains("Unable to resolve host", true) || msg.contains("Failed to resolve", true) ||
+            msg.contains("timed out", true) || msg.contains("Network is unreachable", true)
+    }
+
     /** Convierte los errores de yt-dlp en un mensaje corto y entendible. */
     fun friendlyError(t: Throwable): String {
         val msg = t.message.orEmpty()
@@ -104,8 +134,7 @@ object Ytdl {
             msg.contains("Unsupported URL", true) -> "Este enlace no es compatible."
             msg.contains("login", true) || msg.contains("cookies", true) ->
                 "Este contenido es privado o necesita iniciar sesión."
-            msg.contains("Unable to resolve host", true) || msg.contains("network", true) ->
-                "Sin conexión a internet."
+            isNetworkError(t) -> "Sin conexión o la web no responde. Prueba otra vez."
             !line.isNullOrBlank() -> line.take(200)
             msg.isNotBlank() -> msg.lines().first().take(200)
             else -> "Algo ha fallado."

@@ -201,14 +201,15 @@ fun HomeScreen(vm: MainViewModel, downloads: List<DownloadItem>, onDownload: () 
                     .onGloballyPositioned { heroRect = it.boundsInRoot() },
             )
 
+            val readyInfo = (vm.info as? InfoState.Ready)?.info
+            val lastInfo = remember { mutableStateOf<MediaInfo?>(null) }
+            if (readyInfo != null) lastInfo.value = readyInfo
             AnimatedVisibility(visible = ready) {
-                (vm.info as? InfoState.Ready)?.let { Options(vm, it.info) }
+                lastInfo.value?.let { Options(vm, it) }
             }
 
             Spacer(Modifier.height(28.dp))
-            Box(Modifier.fillMaxWidth().onGloballyPositioned { recentRect = it.boundsInRoot() }) {
-                Recent(vm, downloads)
-            }
+            Recent(vm, downloads, listModifier = Modifier.onGloballyPositioned { recentRect = it.boundsInRoot() })
         }
 
         // El botón redondo solo aparece cuando hay algo que descargar.
@@ -601,7 +602,7 @@ private fun FormatTile(
 // ───────────────────────── Recientes ─────────────────────────
 
 @Composable
-private fun Recent(vm: MainViewModel, downloads: List<DownloadItem>) {
+private fun Recent(vm: MainViewModel, downloads: List<DownloadItem>, listModifier: Modifier = Modifier) {
     Column {
         Row(
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp),
@@ -622,10 +623,11 @@ private fun Recent(vm: MainViewModel, downloads: List<DownloadItem>) {
                 "Lo que descargues aparecerá aquí.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp),
+                modifier = listModifier.padding(horizontal = 24.dp),
             )
         } else {
             LazyRow(
+                modifier = listModifier,
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {

@@ -75,7 +75,8 @@ fun SettingsScreen(vm: MainViewModel) {
             HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
             ActionRow(
                 title = "yt-dlp",
-                subtitle = vm.engineVersion?.let { "Versión $it" } ?: "Preparando…",
+                subtitle = vm.engineVersion?.let { "Versión $it" }
+                    ?: if (vm.engineChecked) "No disponible · pulsa Actualizar" else "Preparando…",
                 button = "Actualizar ahora",
                 busy = vm.engineUpdating,
                 onClick = { vm.updateEngine() },

@@ -14,6 +14,7 @@ import com.tomaclip.app.data.SettingsRepo
 import com.tomaclip.app.data.ThemeMode
 import com.tomaclip.app.download.DownloadItem
 import com.tomaclip.app.download.DownloadStore
+import com.tomaclip.app.download.FinalError
 import com.tomaclip.app.download.ImageExtractor
 import com.tomaclip.app.download.Downloads
 import com.tomaclip.app.download.MediaInfo
@@ -74,6 +75,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var engineUpdating by mutableStateOf(false)
         private set
+    var engineChecked by mutableStateOf(false)
+        private set
 
     // Actualización de la app
     var appRelease by mutableStateOf<AppRelease?>(null)
@@ -88,6 +91,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             engineVersion = Ytdl.version(ctx)
+            engineChecked = true
             val s = settingsRepo.current()
             val now = System.currentTimeMillis()
             if (s.autoUpdateApp && now - settingsRepo.lastAppCheck() > 6 * HOUR) {
@@ -100,14 +104,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onSharedText(text: String) {
-        val link = URL_REGEX.find(text)?.value ?: return
+        val link = findUrl(text) ?: return
         tab = Tab.HOME
         url = link
         fetch()
     }
 
     fun fetch() {
-        val link = URL_REGEX.find(url.trim())?.value
+        val link = findUrl(url.trim())
         if (link == null) {
             info = InfoState.Failed("Pega un enlace válido (que empiece por http).")
             return
@@ -125,6 +129,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         // yt-dlp no descarga fotos: plan B para publicaciones de solo imagen.
+                        if (e is FinalError || Ytdl.isNetworkError(e)) throw e
                         ImageExtractor.extract(ctx, link) ?: throw e
                     }
                 }
@@ -139,7 +144,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Pega lo que haya en el portapapeles y lo analiza. */
     fun pasteAndFetch(clip: String?) {
-        val link = clip?.let { URL_REGEX.find(it)?.value }
+        val link = clip?.let { findUrl(it) }
         if (link == null) {
             message = "No hay ningún enlace copiado"
             return
@@ -161,8 +166,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
         ) return
         val text = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull() ?: return
-        val link = URL_REGEX.find(text)?.value ?: return
+        val link = findUrl(text) ?: return
         if (link == url) return
+        if (DownloadStore.items.value.any { it.url == link || it.sourceUrl == link }) return
         clipLink = link
     }
 
@@ -184,7 +190,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             text = if (item.status == Status.DONE) "Archivo borrado" else "Quitado de la lista",
             action = "Deshacer",
             onAction = { DownloadStore.restore(restored) },
-            onDismiss = { item.uri?.let { MediaSaver.delete(ctx, Uri.parse(it)) } },
+            onDismiss = { item.allUris.forEach { MediaSaver.delete(ctx, Uri.parse(it)) } },
         )
     }
 
@@ -214,7 +220,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun download() {
         val current = (info as? InfoState.Ready)?.info ?: return
-        Downloads.enqueue(ctx, current, audioOnly && !current.isPhoto, if (audioOnly) 0 else quality)
+        Downloads.enqueue(ctx, current, audioOnly && !current.isPhoto, if (audioOnly) 0 else quality, sourceUrl = url)
         message = "Añadido a descargas"
         clear()
     }
@@ -292,5 +298,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val HOUR = 60 * 60 * 1000L
         val URL_REGEX = Regex("""https?://\S+""")
+
+        /** Primer enlace del texto, sin la puntuación que suele ir pegada ("…enlace)." ). */
+        fun findUrl(text: String): String? =
+            URL_REGEX.find(text)?.value?.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '»', '>')
     }
 }

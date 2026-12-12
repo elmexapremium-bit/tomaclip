@@ -27,7 +27,12 @@ data class DownloadItem(
     val error: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val images: List<String> = emptyList(),   // URLs de fotos (publicaciones sin vídeo)
+    val uris: List<String> = emptyList(),     // todos los archivos guardados (carruseles)
+    val sourceUrl: String? = null,            // enlace original que pegó el usuario
 ) {
+    /** Todos los archivos guardados de esta descarga. */
+    val allUris get() = (uris + listOfNotNull(uri)).distinct()
+
     val isActive get() = status == Status.QUEUED || status == Status.RUNNING
     val isPhoto get() = images.isNotEmpty()
 
@@ -40,6 +45,8 @@ data class DownloadItem(
         put("fileName", fileName ?: JSONObject.NULL)
         put("error", error ?: JSONObject.NULL); put("createdAt", createdAt)
         put("images", JSONArray(images))
+        put("uris", JSONArray(uris))
+        put("sourceUrl", sourceUrl ?: JSONObject.NULL)
     }
 
     companion object {
@@ -61,6 +68,8 @@ data class DownloadItem(
             error = o.str("error"),
             createdAt = o.optLong("createdAt"),
             images = o.optJSONArray("images")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+            uris = o.optJSONArray("uris")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+            sourceUrl = o.str("sourceUrl"),
         )
     }
 }

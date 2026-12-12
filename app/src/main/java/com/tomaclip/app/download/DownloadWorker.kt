@@ -21,6 +21,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.tomaclip.app.MainActivity
+import com.tomaclip.app.R
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CancellationException
@@ -50,7 +51,7 @@ object Downloads {
         )
     }
 
-    fun enqueue(context: Context, info: MediaInfo, audioOnly: Boolean, quality: Int) {
+    fun enqueue(context: Context, info: MediaInfo, audioOnly: Boolean, quality: Int, sourceUrl: String? = null) {
         val item = DownloadItem(
             id = UUID.randomUUID().toString(),
             url = info.url,
@@ -59,6 +60,7 @@ object Downloads {
             audioOnly = audioOnly,
             quality = quality,
             images = info.images,
+            sourceUrl = sourceUrl,
         )
         DownloadStore.add(item)
         start(context, item.id)
@@ -162,24 +164,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val id = item.id
         val total = item.images.size
         val base = safeName(item.title)
-        var firstUri: String? = null
+        val saved = mutableListOf<String>()
         var firstMime: String? = null
         item.images.forEachIndexed { index, url ->
             val name = if (total > 1) "$base (${index + 1})" else base
             val file = withContext(Dispatchers.IO) { downloadImage(url, dir, name) }
             val uri = withContext(Dispatchers.IO) { MediaSaver.save(ctx, file, audioOnly = false) }
-            if (firstUri == null) {
-                firstUri = uri.toString()
-                firstMime = MediaSaver.mimeOf(file)
-            }
+            if (saved.isEmpty()) firstMime = MediaSaver.mimeOf(file)
+            saved += uri.toString()
             val p = (index + 1) * 100f / total
             DownloadStore.update(id, persist = false) { it.copy(progress = p) }
             notify(notifId, progressNotification(item.title, p, indeterminate = false))
         }
-        val uri = firstUri ?: error("No se pudo guardar ninguna foto")
+        val uri = saved.firstOrNull() ?: error("No se pudo guardar ninguna foto")
         val mime = firstMime ?: "image/jpeg"
         DownloadStore.update(id) {
-            it.copy(status = Status.DONE, progress = 100f, uri = uri, mime = mime, fileName = base)
+            it.copy(status = Status.DONE, progress = 100f, uri = uri, uris = saved, mime = mime, fileName = base)
         }
         notifyDone(item.title, uri, mime)
     }
@@ -214,6 +214,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         addOption("--no-playlist")
         addOption("--no-mtime")
         addOption("--no-part")
+        addOption("--socket-timeout", "20")
         // Enlaces directos a un archivo (p. ej. Threads): se usa el título de la publicación como nombre.
         val direct = Regex("""\.(mp4|m4a|mp3|webm)(\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(item.url)
         val name = if (direct) safeName(item.title) else "%(title).100B"
@@ -252,7 +253,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private fun progressNotification(title: String, progress: Float, indeterminate: Boolean): Notification =
         NotificationCompat.Builder(ctx, Downloads.CHANNEL_PROGRESS)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(if (indeterminate) "Descargando…" else "${progress.toInt()} %")
             .setProgress(100, progress.toInt(), indeterminate)
@@ -271,7 +272,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             ctx, notifId, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val n = NotificationCompat.Builder(ctx, Downloads.CHANNEL_DONE)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Descarga completada")
             .setContentText(title)
             .setAutoCancel(true)
