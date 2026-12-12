@@ -14,13 +14,11 @@ import com.tomaclip.app.data.SettingsRepo
 import com.tomaclip.app.data.ThemeMode
 import com.tomaclip.app.download.DownloadItem
 import com.tomaclip.app.download.DownloadStore
-import com.tomaclip.app.download.FinalError
-import com.tomaclip.app.download.ImageExtractor
 import com.tomaclip.app.download.Downloads
 import com.tomaclip.app.download.MediaInfo
+import com.tomaclip.app.download.MediaResolver
 import com.tomaclip.app.download.MediaSaver
 import com.tomaclip.app.download.Status
-import com.tomaclip.app.download.ThreadsExtractor
 import com.tomaclip.app.download.Ytdl
 import com.tomaclip.app.update.AppRelease
 import com.tomaclip.app.update.AppUpdater
@@ -121,18 +119,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         info = InfoState.Loading
         fetchJob = viewModelScope.launch {
             info = try {
-                val result = when {
-                    ImageExtractor.isDirectImage(link) -> ImageExtractor.direct(link)
-                    ThreadsExtractor.handles(link) -> ThreadsExtractor.extract(ctx, link)
-                    else -> try {
-                        Ytdl.fetchInfo(ctx, link)
-                    } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        // yt-dlp no descarga fotos: plan B para publicaciones de solo imagen.
-                        if (e is FinalError || Ytdl.isNetworkError(e)) throw e
-                        ImageExtractor.extract(ctx, link) ?: throw e
-                    }
-                }
+                val result = MediaResolver.resolve(ctx, link)
                 quality = if (result.heights.any { it > 1080 }) 1080 else 0
                 InfoState.Ready(result)
             } catch (e: Exception) {

@@ -68,7 +68,7 @@ object Downloads {
 
     fun retry(context: Context, id: String) {
         DownloadStore.update(id) { it.copy(status = Status.QUEUED, progress = 0f, error = null) }
-        start(context, id)
+        start(context, id, refresh = true)
     }
 
     fun cancel(context: Context, id: String) {
@@ -77,9 +77,9 @@ object Downloads {
         DownloadStore.update(id) { it.copy(status = Status.CANCELLED) }
     }
 
-    private fun start(context: Context, id: String) {
+    private fun start(context: Context, id: String, refresh: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setInputData(workDataOf("id" to id))
+            .setInputData(workDataOf("id" to id, "refresh" to refresh))
             .addTag("descarga")
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(id, ExistingWorkPolicy.REPLACE, request)
@@ -97,7 +97,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val id = inputData.getString("id") ?: return Result.failure()
         DownloadStore.init(ctx)
-        val item = DownloadStore.get(id) ?: return Result.failure()
+        var item = DownloadStore.get(id) ?: return Result.failure()
 
         runCatching {
             setForeground(foregroundInfo(progressNotification(item.title, 0f, indeterminate = true)))
@@ -106,6 +106,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         val tmp = File(ctx.cacheDir, "descargas/$id").apply { deleteRecursively(); mkdirs() }
         return try {
+            if (inputData.getBoolean("refresh", false)) item = refreshLinks(item)
             if (item.isPhoto) {
                 savePhotos(item, tmp)
                 return Result.success()
@@ -157,6 +158,30 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         } finally {
             tmp.deleteRecursively()
         }
+    }
+
+    /**
+     * Al reintentar: los enlaces directos de Threads, Instagram o las fotos caducan en unas horas,
+     * así que se vuelve a analizar el enlace original para conseguir uno nuevo.
+     */
+    private suspend fun refreshLinks(item: DownloadItem): DownloadItem {
+        val source = item.sourceUrl ?: return item
+        // Los vídeos que maneja yt-dlp ya se resuelven de nuevo en cada descarga.
+        if (source == item.url && !item.isPhoto) return item
+        val fresh = try {
+            MediaResolver.resolve(ctx, source)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return item  // si no se puede, se intenta con el enlace que había
+        }
+        val updated = when {
+            item.isPhoto && fresh.isPhoto -> item.copy(images = fresh.images)
+            !item.isPhoto && !fresh.isPhoto -> item.copy(url = fresh.url)
+            else -> return item
+        }
+        DownloadStore.update(item.id) { it.copy(url = updated.url, images = updated.images) }
+        return updated
     }
 
     /** Descarga las fotos una a una y las guarda en Imágenes/TomaClip. */
